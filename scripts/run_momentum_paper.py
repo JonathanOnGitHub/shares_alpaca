@@ -37,16 +37,30 @@ def _resolve_env(explicit: str | None) -> tuple[Path, str]:
     account it is trading. The label comes from the file name, and it
     names the state file too, so two accounts running the same strategy
     cannot read each other's position.
+
+    There is no fallback to another account's file: trading the wrong
+    account without saying so is worse than not trading at all.
     """
-    if explicit:
-        path = Path(explicit).expanduser()
-    else:
-        for candidate in (ROOT / ".env.single", ROOT / ".env.basket", ROOT / ".env"):
-            if candidate.exists():
-                path = candidate
-                break
-        else:
-            path = ROOT / ".env"
+    path = Path(explicit).expanduser() if explicit else ROOT / ".env.basket"
+    if not path.exists():
+        raise SystemExit(
+            f"no credentials file at {path}\n"
+            f"This bot trades its own paper account. Put the keys in {path} "
+            f"(ALPACA_API_KEY / ALPACA_SECRET_KEY / ALPACA_PAPER=true), or "
+            f"pass --env to point it somewhere else."
+        )
+    values = {}
+    for line in path.read_text(errors="ignore").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        values[k.strip()] = v.strip().strip("'").strip('"')
+    if not values.get("ALPACA_API_KEY") or not values.get("ALPACA_SECRET_KEY"):
+        raise SystemExit(
+            f"{path} has no ALPACA_API_KEY / ALPACA_SECRET_KEY.\n"
+            f"Fill them in, or pass --env to point the bot somewhere else."
+        )
     label = path.stem if path.stem.startswith(".env") else path.stem
     if label == ".env":
         label = "default"
@@ -68,11 +82,10 @@ def main() -> int:
         from dotenv import load_dotenv
     except ImportError:
         load_dotenv = None
+    env_path, label = _resolve_env(args.env)
     if load_dotenv is not None:
-        for candidate in (ROOT / ".env", Path.home() / "Personal/Trading/Shares_alpaca/.env"):
-            if candidate.exists():
-                load_dotenv(candidate)
-                break
+        load_dotenv(env_path)
+        logger.info("credentials: %s (account '%s')", env_path, label)
 
     from src.data.alpaca_client import AlpacaClient
     from src.trading import momentum_forward as mf
