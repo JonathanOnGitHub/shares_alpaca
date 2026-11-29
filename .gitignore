@@ -43,3 +43,4 @@ signals_engulfing.json
 # The trade log IS the audit trail, but it is machine-written and
 # rewritten in place; it is tracked separately from the source.
 paper_trades.csv
+data/universe/

@@ -27,6 +27,36 @@ class AlpacaClient:
         self.data_client = StockHistoricalDataClient(api_key, secret_key)
         self.trading_client = TradingClient(api_key, secret_key, paper=paper)
 
+    def get_bars_chunked(
+        self,
+        symbols: list[str],
+        timeframe: str = "Day",
+        lookback_days: int = 365,
+        start: Optional[datetime] = None,
+        end: Optional[datetime] = None,
+        max_points: int = 9_000,
+        feed: str = "iex",
+    ) -> dict[str, pd.DataFrame]:
+        """Daily bars for many symbols, in requests the feed will answer.
+
+        The historical endpoint will not return more than ten thousand
+        data points in one response, so a universe of any size has to be
+        fetched in pieces.
+        """
+        out: dict[str, pd.DataFrame] = {}
+        per_request = max(1, max_points // max(1, lookback_days))
+        for i in range(0, len(symbols), per_request):
+            chunk = symbols[i : i + per_request]
+            try:
+                got = self.get_bars(chunk, timeframe, lookback_days, start, end)
+            except Exception as exc:
+                print(f"chunk of {len(chunk)} failed: {exc}")
+                continue
+            for sym, df in got.items():
+                if df is not None and not df.empty:
+                    out[sym] = df
+        return out
+
     def get_bars(
         self,
         symbols: list[str],
@@ -34,6 +64,7 @@ class AlpacaClient:
         lookback_days: int = 365,
         start: Optional[datetime] = None,
         end: Optional[datetime] = None,
+        feed: str = "iex",
     ) -> dict[str, pd.DataFrame]:
         tf_map = {
             "Day": TimeFrame(1, TimeFrameUnit.Day),
@@ -53,7 +84,7 @@ class AlpacaClient:
             start=start,
             end=end,
             adjustment="split",
-            feed="iex",
+            feed=feed,
         )
 
         bars = self.data_client.get_stock_bars(request)
