@@ -26,6 +26,29 @@ sys.path.insert(0, str(ROOT))
 logger = logging.getLogger("single_momentum_paper")
 
 
+
+def _resolve_env(explicit: str | None) -> tuple[Path, str]:
+    """Which credentials file, and what to call this account.
+
+    One strategy per paper account, so each runner has to be told which
+    account it is trading. The label comes from the file name, and it
+    names the state file too, so two accounts running the same strategy
+    cannot read each other's position.
+    """
+    if explicit:
+        path = Path(explicit).expanduser()
+    else:
+        for candidate in (ROOT / ".env.single", ROOT / ".env.basket", ROOT / ".env"):
+            if candidate.exists():
+                path = candidate
+                break
+        else:
+            path = ROOT / ".env"
+    label = path.stem if path.stem.startswith(".env") else path.stem
+    if label == ".env":
+        label = "default"
+    return path, label
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true",
@@ -34,6 +57,8 @@ def main() -> int:
                         help="momentum window in days (default 20, not 5)")
     parser.add_argument("--stop", type=float, default=0.15,
                         help="trailing stop from the peak close (default 0.15)")
+    parser.add_argument("--env", default=None,
+                        help="the credentials file for the account this bot trades")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO,
@@ -43,12 +68,12 @@ def main() -> int:
         from dotenv import load_dotenv
     except ImportError:
         load_dotenv = None
-    if load_dotenv is not None:
-        for candidate in (ROOT / ".env",
-                          Path.home() / "Personal/Trading/shares_alpaca/.env"):
-            if candidate.exists():
-                load_dotenv(candidate)
-                break
+    env_path, label = _resolve_env(args.env)
+    if load_dotenv is not None and env_path.exists():
+        load_dotenv(env_path)
+        logger.info("credentials: %s (account '%s')", env_path, label)
+    else:
+        logger.warning("no credentials file at %s", env_path)
 
     import os
 
@@ -65,15 +90,15 @@ def main() -> int:
     )
 
     cfg = {"window_days": args.window, "stop_pct": args.stop}
-    out = sm.step(client, ROOT, cfg, dry_run=args.dry_run)
+    out = sm.step(client, ROOT, cfg, dry_run=args.dry_run, label=label)
     logger.info("action: %s", out.get("action"))
 
     if not args.dry_run:
-        sm.reconcile(client, ROOT)
+        sm.reconcile(client, ROOT, label)
 
     record = {"run_at": dt.datetime.now().isoformat(timespec="seconds"),
               "dry_run": args.dry_run, **out}
-    out_path = ROOT / "reports" / f"single_momentum_{dt.date.today():%Y%m%d}.json"
+    out_path = ROOT / "reports" / f"single_momentum_{label}_{dt.date.today():%Y%m%d}.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(record, indent=2))
     logger.info("wrote %s", out_path)

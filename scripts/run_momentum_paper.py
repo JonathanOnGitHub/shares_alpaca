@@ -29,11 +29,36 @@ sys.path.insert(0, str(ROOT))
 logger = logging.getLogger("momentum_paper")
 
 
+
+def _resolve_env(explicit: str | None) -> tuple[Path, str]:
+    """Which credentials file, and what to call this account.
+
+    One strategy per paper account, so each runner has to be told which
+    account it is trading. The label comes from the file name, and it
+    names the state file too, so two accounts running the same strategy
+    cannot read each other's position.
+    """
+    if explicit:
+        path = Path(explicit).expanduser()
+    else:
+        for candidate in (ROOT / ".env.single", ROOT / ".env.basket", ROOT / ".env"):
+            if candidate.exists():
+                path = candidate
+                break
+        else:
+            path = ROOT / ".env"
+    label = path.stem if path.stem.startswith(".env") else path.stem
+    if label == ".env":
+        label = "default"
+    return path, label
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--universe", choices=["small", "large"], default="small")
     parser.add_argument("--dry-run", action="store_true",
                         help="screen and report, place nothing")
+    parser.add_argument("--env", default=None,
+                        help="the credentials file for the account this bot trades")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO,

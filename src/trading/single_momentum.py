@@ -41,14 +41,19 @@ POSITION_PCT = 0.95       # of equity, all or nothing
 COST_PER_SIDE = 0.0015    # 30bp a side, the US-share figure
 
 
-def state_path(root: Path) -> Path:
-    p = root / "data" / "single_momentum_state.json"
+def state_path(root: Path, label: str = "default") -> Path:
+    """The bot's own record, one file per account.
+
+    Two accounts running the same strategy must not share a state file,
+    or one bot's position becomes the other bot's.
+    """
+    p = root / "data" / "state" / f"{label}_single_momentum.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def load_state(root: Path) -> dict:
-    p = state_path(root)
+def load_state(root: Path, label: str = "default") -> dict:
+    p = state_path(root, label)
     if not p.exists():
         return {}
     try:
@@ -57,8 +62,8 @@ def load_state(root: Path) -> dict:
         return {}
 
 
-def save_state(root: Path, state: dict) -> None:
-    state_path(root).write_text(json.dumps(state, indent=2))
+def save_state(root: Path, state: dict, label: str = "default") -> None:
+    state_path(root, label).write_text(json.dumps(state, indent=2))
 
 
 def momentum(bars, window: int = WINDOW_DAYS) -> float | None:
@@ -134,14 +139,15 @@ def _place_stop(client, symbol: str, qty: float, price: float) -> str | None:
         return None
 
 
-def step(client, root: Path, cfg: dict | None = None, dry_run: bool = False) -> dict:
+def step(client, root: Path, cfg: dict | None = None, dry_run: bool = False,
+        label: str = "default") -> dict:
     """One day's decision: read the tape, act, record."""
     cfg = cfg or {}
     window = int(cfg.get("window_days", WINDOW_DAYS))
     stop_pct = float(cfg.get("stop_pct", STOP_PCT))
     position_pct = float(cfg.get("position_pct", POSITION_PCT))
 
-    state = load_state(root)
+    state = load_state(root, label)
     account = client.trading_client.get_account()
     equity = float(account.equity)
     positions = {p.symbol: p for p in client.trading_client.get_all_positions()}
@@ -212,14 +218,14 @@ def step(client, root: Path, cfg: dict | None = None, dry_run: bool = False) -> 
                 out["action"] = "cash"
         else:
             out["action"] = "cash"
-        save_state(root, state)
+        save_state(root, state, label)
         return out
 
     # ---- in the market --------------------------------------------------
     if held != name:
         # something else is held; leave it alone
         out["action"] = f"holding {held}, not {name}"
-        save_state(root, state)
+        save_state(root, state, label)
         return out
 
     close = float(df["close"].iloc[-1])
@@ -239,7 +245,7 @@ def step(client, root: Path, cfg: dict | None = None, dry_run: bool = False) -> 
             state["stop_order_id"] = None
             out["action"] = f"sold {name} (momentum turned, fills at the open)"
         logger.info("%s", out["action"])
-        save_state(root, state)
+        save_state(root, state, label)
         return out
 
     # the stop: cancel the old one and rest it at the new peak
@@ -250,11 +256,11 @@ def step(client, root: Path, cfg: dict | None = None, dry_run: bool = False) -> 
         )
     out["stop"] = round(stop_price, 4)
     out["action"] = f"holding {name}, stop {stop_price:.4f}"
-    save_state(root, state)
+    save_state(root, state, label)
     return out
 
 
-def reconcile(client, root: Path) -> dict:
+def reconcile(client, root: Path, label: str = "default") -> dict:
     """After the open: what actually filled, and where the peak is.
 
     The order's own status is the thing to read, not the position: an
@@ -262,7 +268,7 @@ def reconcile(client, root: Path) -> dict:
     the pending state on that would let the bot place a second order
     for the same name.
     """
-    state = load_state(root)
+    state = load_state(root, label)
     pending = state.get("pending")
     if not pending:
         return state
@@ -296,5 +302,5 @@ def reconcile(client, root: Path) -> dict:
         logger.info("order %s did not fill (%s)", str(order_id)[:8], status)
     else:
         logger.info("order %s still open (%s)", str(order_id)[:8], status)
-    save_state(root, state)
+    save_state(root, state, label)
     return state
