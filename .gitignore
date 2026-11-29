@@ -44,3 +44,4 @@ signals_engulfing.json
 # rewritten in place; it is tracked separately from the source.
 paper_trades.csv
 data/universe/
+data/single_momentum_state.json
