@@ -30,24 +30,26 @@ logger = logging.getLogger("momentum_paper")
 
 
 
-def _resolve_env(explicit: str | None) -> tuple[Path, str]:
-    """Which credentials file, and what to call this account.
+def _load_credentials(prefix: str, explicit: str | None = None) -> str:
+    """This strategy's keys, under the generic names the client reads.
 
-    One strategy per paper account, so each runner has to be told which
-    account it is trading. The label comes from the file name, and it
-    names the state file too, so two accounts running the same strategy
-    cannot read each other's position.
+    Each strategy has its own account and its own variables -
+    ALPACA_ONE_NAME_MOMENTUM_API_KEY and so on - so "one account per
+    strategy" is a naming convention rather than a file per account. The
+    label comes from the prefix and names the state file too, so two
+    accounts running the same strategy cannot read each other's position.
 
-    There is no fallback to another account's file: trading the wrong
+    There is no fallback to another strategy's keys: trading the wrong
     account without saying so is worse than not trading at all.
     """
-    path = Path(explicit).expanduser() if explicit else ROOT / ".env.basket"
+    import os
+
+    path = Path(explicit).expanduser() if explicit else ROOT / ".env"
     if not path.exists():
         raise SystemExit(
             f"no credentials file at {path}\n"
-            f"This bot trades its own paper account. Put the keys in {path} "
-            f"(ALPACA_API_KEY / ALPACA_SECRET_KEY / ALPACA_PAPER=true), or "
-            f"pass --env to point it somewhere else."
+            f"Put this strategy's keys in {path} as {prefix}_API_KEY and "
+            f"{prefix}_SECRET_KEY, or pass --env to point it elsewhere."
         )
     values = {}
     for line in path.read_text(errors="ignore").splitlines():
@@ -56,15 +58,25 @@ def _resolve_env(explicit: str | None) -> tuple[Path, str]:
             continue
         k, _, v = line.partition("=")
         values[k.strip()] = v.strip().strip("'").strip('"')
-    if not values.get("ALPACA_API_KEY") or not values.get("ALPACA_SECRET_KEY"):
+
+    key = values.get(f"{prefix}_API_KEY", "")
+    secret = values.get(f"{prefix}_SECRET_KEY", "")
+    if not key or not secret:
         raise SystemExit(
-            f"{path} has no ALPACA_API_KEY / ALPACA_SECRET_KEY.\n"
-            f"Fill them in, or pass --env to point the bot somewhere else."
+            f"{path} has no {prefix}_API_KEY / {prefix}_SECRET_KEY.\n"
+            f"This bot trades its own paper account - put its keys there, or "
+            f"pass --env to point it somewhere else."
         )
-    label = path.stem if path.stem.startswith(".env") else path.stem
-    if label == ".env":
-        label = "default"
-    return path, label
+    # the client reads the generic names
+    os.environ["ALPACA_API_KEY"] = key
+    os.environ["ALPACA_SECRET_KEY"] = secret
+    os.environ.setdefault("ALPACA_PAPER", "true")
+    label = prefix.lower().removeprefix("alpaca_")
+    import logging
+    logging.getLogger("paper").info(
+        "credentials: %s (%s_API_KEY, account '%s')", path, prefix, label
+    )
+    return label
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -82,10 +94,10 @@ def main() -> int:
         from dotenv import load_dotenv
     except ImportError:
         load_dotenv = None
-    env_path, label = _resolve_env(args.env)
-    if load_dotenv is not None:
-        load_dotenv(env_path)
-        logger.info("credentials: %s (account '%s')", env_path, label)
+    env_path = Path(args.env).expanduser() if args.env else ROOT / ".env"
+    if load_dotenv is not None and env_path.exists():
+        load_dotenv(env_path, override=False)
+    label = _load_credentials("ALPACA_CROSS_SECTIONAL_BASKET", args.env)
 
     from src.data.alpaca_client import AlpacaClient
     from src.trading import momentum_forward as mf
