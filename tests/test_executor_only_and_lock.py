@@ -99,13 +99,6 @@ def _runner_accepts_flag(script):
     return "--executor-only" in res.stdout
 
 
-def test_fvg_runner_accepts_executor_only(tmp_path):
-    assert _runner_accepts_flag("run_fvg_paper.py"), \
-        "run_fvg_paper.py does not accept --executor-only — the systemd " \
-        "unit shares-alpaca-fvg-executor.service will crash-loop with " \
-        "status=2/INVALIDARGUMENT"
-
-
 def test_engulfing_runner_accepts_executor_only(tmp_path):
     assert _runner_accepts_flag("run_engulfing_paper.py"), \
         "run_engulfing_paper.py does not accept --executor-only — the " \
@@ -122,8 +115,6 @@ def test_systemd_units_use_flags_the_runners_accept(tmp_path):
     import re
     unit_dir = Path.home() / ".config/systemd/user"
     pairs = [
-        ("shares-alpaca-fvg-executor.service", "run_fvg_paper.py"),
-        ("shares-alpaca-fvg-scanner.service", "run_fvg_paper.py"),
         ("shares-alpaca-engulfing-paper.service", "run_engulfing_paper.py"),
     ]
     for unit_name, script in pairs:

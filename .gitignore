@@ -36,7 +36,6 @@ executor.log
 executor_engulfing.log
 executor.pid
 executor_engulfing.pid
-fvg_scanner.pid
 signals.json
 signals_engulfing.json
 .acted_*.json
