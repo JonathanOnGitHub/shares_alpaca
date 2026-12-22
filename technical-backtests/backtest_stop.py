@@ -29,21 +29,140 @@ really was, i.e. it is CONSERVATIVE for the stop. Stated, not corrected.
 Run:  /home/burley/.hermes/hermes-agent/venv/bin/python3 backtest_stop.py
 """
 import os
+from pathlib import Path
 import sys
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
+def _fallback_tickers(limit: int = 240) -> list[str]:
+    """The broker's tradable US equities, when the screen is not here.
+
+    Filtered on price and liquidity so the universe is tradeable rather
+    than merely listed - the same criteria the live bot's universe uses.
+    """
+    import os
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from dotenv import load_dotenv
+    except Exception:
+        load_dotenv = None
+    if load_dotenv is not None:
+        # the credentials are not in the repository - .env is gitignored -
+        # so try the usual places before giving up
+        for candidate in (
+            Path(__file__).resolve().parents[1] / '.env',
+            Path.home() / 'Personal/Trading/Shares_alpaca/.env',
+        ):
+            if candidate.exists():
+                load_dotenv(candidate)
+                print(f'  credentials from {candidate}')
+                break
+    try:
+        from src.data.alpaca_client import AlpacaClient
+        from src.data.universe import build as build_universe
+        # the same convention the stack uses: ALPACA_PAPER=true selects the
+        # paper endpoint, and the asset list has to come from whichever
+        # account the keys belong to
+        _paper = os.getenv("ALPACA_PAPER", "true").strip().lower() in (
+            "1", "true", "yes",
+        )
+        client = AlpacaClient(paper=_paper)
+        snap = build_universe(
+            {'data_dir': str(Path(__file__).resolve().parents[1] / 'data')},
+            client,
+            min_price=2.0,
+            max_price=30.0,
+            min_dollar_volume=1_000_000.0,
+            max_names=limit,
+        )
+        names = snap.get('symbols') or []
+        print(f'fallback universe: {len(names)} names after the filters')
+        return names
+    except Exception as exc:
+        print(f'fallback universe unavailable: {exc}')
+        return []
+
+
+# The quarterly review - the screen this bot was aligned to - lives on the
+# machine that runs it. Where it is not importable, the broker's own list
+# of tradable US equities stands in: a different universe, so the numbers
+# are not directly comparable with the published table, but the question
+# the sweep asks (which window survives costs) does not depend on which
+# universe it is asked of.
 sys.path.insert(0, '/home/burley/Documents')
-from t212_quarterly_review import ALL_TICKERS
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+try:
+    from t212_quarterly_review import ALL_TICKERS
+except ImportError:
+    ALL_TICKERS = _fallback_tickers()
 
 START = '2017-01-01'
 END = pd.Timestamp.now().strftime('%Y-%m-%d')
-MOMENTUM_DAYS = 5
+# 20 days, not 5. The 5-day window flips ~25 round trips a year a name,
+# and at 30bp a side that is 7.76%/yr of drag - it consumes the whole
+# gross edge. Slower windows trade less AND have the stronger signal:
+# 20d beats 5d on both counts. The screen's own window was the thing
+# that was wrong; the gates calibrated on it have to be re-derived.
+MOMENTUM_DAYS = 20
 COST_PER_SIDE = 0.0015
 STOP_LEVELS = [None, 0.05, 0.08, 0.10, 0.15, 0.20, 0.30]
 RF_DAILY = 0.05 / 252
 CACHE = os.environ.get('BACKTEST_CACHE', '/tmp/stop_bt_cache.pkl')
+
+
+def _download_all(tickers: list[str]) -> "pd.DataFrame":
+    """Ten years of daily bars, one ticker at a time.
+
+    The batch call fails outright if any one symbol in the list is bad -
+    a delisted warrant or a renamed line - and takes the whole download
+    with it. Fetching them separately means one bad name costs one name.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    frames: dict[str, pd.DataFrame] = {}
+
+    errors: list[str] = []
+
+    def one(tkr: str):
+        for attempt in range(3):
+            try:
+                df = yf.download(tkr, start=START, end=END, auto_adjust=True,
+                                 progress=False)
+                if df is None or df.empty:
+                    return tkr, None
+                return tkr, df
+            except Exception as exc:
+                if attempt == 2 and len(errors) < 5:
+                    errors.append(f'{tkr}: {type(exc).__name__} {str(exc)[:120]}')
+                continue
+        return tkr, None
+
+    # four at a time, with a pause every so often: the source
+    # rate-limits a long run, and the calls that trip it come back empty
+    import time as _time
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for i, (tkr, df) in enumerate(ex.map(one, tickers)):
+            if df is not None:
+                # yfinance returns a (Price, Ticker) frame for one symbol;
+                # the batch call returns (Ticker, Price). Flatten it so
+                # the two are the same shape and the sweep can index it.
+                if isinstance(df.columns, pd.MultiIndex):
+                    try:
+                        df = df.xs(tkr, level=1, axis=1)
+                    except KeyError:
+                        continue
+                frames[tkr] = df
+            if i and i % 25 == 0:
+                _time.sleep(2)
+    for e in errors:
+        print(f'  failed {e}')
+    print(f'  fetched {len(frames)}/{len(tickers)}')
+    if not frames:
+        raise RuntimeError('no prices downloaded')
+    return pd.concat(frames.values(), axis=1, keys=list(frames.keys()))
 
 
 def load_data():
@@ -51,8 +170,7 @@ def load_data():
         print(f'Loading cached prices: {CACHE}')
         return pd.read_pickle(CACHE)
     print(f'Downloading {len(ALL_TICKERS)} tickers {START}..{END} ...')
-    raw = yf.download(ALL_TICKERS, start=START, end=END, auto_adjust=True,
-                      progress=False, group_by='ticker', threads=True)
+    raw = _download_all(ALL_TICKERS)
     print('Downloaded. Caching.')
     pd.to_pickle(raw, CACHE)
     return raw

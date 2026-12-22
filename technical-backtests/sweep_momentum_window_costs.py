@@ -10,11 +10,15 @@ screen's 5-day window — the alignment was right for consistency, but the
 window CHOICE deserves its own evidence.
 """
 import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, '/home/burley/Documents/shares_alpaca/technical-backtests')
-sys.path.insert(0, '/home/burley/Documents')
+# the paths are relative to this file, so the sweep runs wherever the repo
+# is checked out
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backtest_stop as bt
 
 raw = bt.load_data()
