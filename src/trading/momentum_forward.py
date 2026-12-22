@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 
 CONFIGS = {
     "small": {
+        # The universe is now the broker's own list of tradable US
+        # equities, filtered on price and liquidity and snapshotted with
+        # its date - see src/data/universe.py. The old hand-picked list
+        # survives as a fallback only: it is the survivorship bias
+        # Experiment 11 debunks (1,512% becomes 952% once the universe
+        # is rolled instead of fixed).
         "symbols": [
             'AEO','ANF','BOOT','CROX','DKS','FIVE','OLLI','CHWY','CVNA','COIN',
             'HOOD','AFRM','UPST','UAA','BBWI','ALGM','CRSP','BEAM','FIVN','RNG',
@@ -31,6 +37,12 @@ CONFIGS = {
             'NTLA','TXG','MARA','RIOT','SOFI','PLTR','NET','ZS','CFLT','DDOG',
             'MDB','SNOW','OKTA','MRNA','BIIB','ILMN',
         ],
+        "universe": {
+            "min_price": 2.0,
+            "max_price": 30.0,
+            "min_dollar_volume": 1_000_000.0,
+            "max_names": 2_000,
+        },
         "lookback_days": 252,
         "skip_days": 21,
         "top_n": 5,
@@ -44,6 +56,12 @@ CONFIGS = {
             'ACN','LIN','TXN','QCOM','AMGN','NEE','PM','ORCL','HON','RTX',
             'LOW','IBM','CAT','GE','MCD','BKNG','T','SPGI','DE','SYK',
         ],
+        "universe": {
+            "min_price": 10.0,
+            "max_price": 500.0,
+            "min_dollar_volume": 5_000_000.0,
+            "max_names": 1_000,
+        },
         "lookback_days": 126,
         "skip_days": 0,
         "top_n": 5,
@@ -56,10 +74,35 @@ def get_signals(client, cfg: dict) -> dict[str, float]:
     lookback = cfg["lookback_days"]
     skip = cfg["skip_days"]
     top_n = cfg["top_n"]
-    symbols = cfg["symbols"]
+
+    # The universe: the broker's own tradable equities, filtered and
+    # snapshotted with its date. The hand-picked list is only a fallback
+    # for when the universe cannot be built - it is the survivorship
+    # bias this is here to remove.
+    symbols = list(cfg.get("symbols") or [])
+    if cfg.get("universe"):
+        from src.data import universe as universe_mod
+
+        snap = universe_mod.load_or_build(
+            cfg, client, **(cfg["universe"] or {})
+        )
+        built = snap.get("symbols") or []
+        if built:
+            symbols = built
+            logger.info(
+                "universe: %d names as of %s", len(symbols), snap.get("as_of")
+            )
+        else:
+            logger.error(
+                "universe: empty (%s) - falling back to the fixed list, which "
+                "carries the survivorship bias",
+                snap.get("error", "no symbols"),
+            )
 
     fetch_days = max(600, int((lookback + skip) * 1.4))
-    bars = client.get_bars(symbols, 'Day', fetch_days)
+    # the universe is thousands of names, and the feed will not answer a
+    # request of more than ten thousand data points
+    bars = client.get_bars_chunked(symbols, 'Day', fetch_days)
 
     prices = {}
     for s in symbols:

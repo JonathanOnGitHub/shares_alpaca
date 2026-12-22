@@ -29,8 +29,13 @@ RestartSec=10
 # being left behind holding broker state.
 KillMode=control-group
 KillSignal=SIGTERM
-# The executor handles SIGTERM by finishing the poll cycle, flattening
-# its own positions and writing the trade log.
+# The executor handles SIGTERM by finishing the poll cycle and writing
+# the trade log. For this OVERNIGHT strategy it deliberately does NOT
+# flatten its open position on a routine stop: the position is meant to
+# be held into the next session, it stays protected by its broker-side
+# stop order, and the next daemon re-adopts it from the position file.
+# The daily wrapper also refuses to restart this unit while a position
+# is open.
 TimeoutStopSec=60
 # A hard ceiling so this unit can never be the victim of the global OOM
 # killer. The executor-only daemon sits at ~25 MB; 1G is generous.

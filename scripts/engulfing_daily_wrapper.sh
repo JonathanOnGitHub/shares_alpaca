@@ -89,15 +89,50 @@ done
 rm -f "$REPO_DIR/executor_engulfing.pid"
 
 systemctl_user enable "$UNIT" >> "$LOGFILE" 2>&1
-systemctl_user restart "$UNIT" >> "$LOGFILE" 2>&1
-sleep 2
 
-if systemctl_user is-active --quiet "$UNIT"; then
+# ── DO NOT RESTART A DAEMON THAT IS HOLDING A POSITION ──────────────────────
+#
+# The engulfing strategy is an OVERNIGHT strategy: it enters at the open
+# and exits at the NEXT session's open. Its daemon is therefore meant to
+# be alive across the close, holding the position.
+#
+# An unconditional `restart` kills the daemon mid-position. The executor
+# now handles SIGTERM and leaves an overnight position open (still
+# protected by its broker-side stop, and re-adopted by the next daemon),
+# but the position's clock keeps running and a needless restart is one
+# more chance to lose it. So: if the daemon is already active and
+# holding a position, leave it alone.
+#
+# Everything else still restarts unconditionally — a wedged daemon that
+# still holds a PID is worse than no daemon at all.
+HOLDING=0
+if [ -f "$REPO_DIR/.positions_engulfing.json" ]; then
+    HOLDING=$("$VENV_PY" -c "
+import json
+try:
+    d = json.load(open('$REPO_DIR/.positions_engulfing.json'))
+    live = [s for s, p in (d.get('positions') or {}).items()
+            if p.get('status') in ('pending', 'entered')]
+    print(len(live))
+except Exception:
+    print(0)
+" 2>/dev/null || echo 0)
+fi
+
+if [ "$HOLDING" -gt 0 ] && systemctl_user is-active --quiet "$UNIT"; then
     MAIN_PID="$(systemctl_user show -p MainPID --value "$UNIT" 2>/dev/null || echo '?')"
-    echo "$(date -Iseconds) — $UNIT active (PID $MAIN_PID)" >> "$LOGFILE"
+    echo "$(date -Iseconds) — $UNIT active (PID $MAIN_PID) holding $HOLDING position(s) — NOT restarting" >> "$LOGFILE"
 else
-    echo "$(date -Iseconds) — WARNING: $UNIT is NOT active after restart" >> "$LOGFILE"
-    systemctl_user status "$UNIT" --no-pager >> "$LOGFILE" 2>&1 || true
+    systemctl_user restart "$UNIT" >> "$LOGFILE" 2>&1
+    sleep 2
+
+    if systemctl_user is-active --quiet "$UNIT"; then
+        MAIN_PID="$(systemctl_user show -p MainPID --value "$UNIT" 2>/dev/null || echo '?')"
+        echo "$(date -Iseconds) — $UNIT active (PID $MAIN_PID)" >> "$LOGFILE"
+    else
+        echo "$(date -Iseconds) — WARNING: $UNIT is NOT active after restart" >> "$LOGFILE"
+        systemctl_user status "$UNIT" --no-pager >> "$LOGFILE" 2>&1 || true
+    fi
 fi
 
 # ── 4. P&L report ──────────────────────────────────────────────────────────

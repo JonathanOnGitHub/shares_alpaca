@@ -27,6 +27,7 @@ reports/fvg_wfo_0bps.json
 reports/fvg_wfo_10bps.json
 # Data cache
 data/universe_rankings.pkl
+data/cache_noise_band/
 
 # ── Live/paper trading runtime artefacts ──────────────────────────────────
 # These are RUNTIME STATE, not source. Committing them would put a
@@ -35,7 +36,6 @@ executor.log
 executor_engulfing.log
 executor.pid
 executor_engulfing.pid
-fvg_scanner.pid
 signals.json
 signals_engulfing.json
 .acted_*.json
@@ -43,3 +43,18 @@ signals_engulfing.json
 # The trade log IS the audit trail, but it is machine-written and
 # rewritten in place; it is tracked separately from the source.
 paper_trades.csv
+paper_trades_engulfing.csv
+
+# ── Advisory lock files ────────────────────────────────────────────────────
+# Runtime state: the PID inside is written by the lock holder. The lock
+# file itself is harmless to commit, but it must never be committed —
+# a checked-in lock file with a stale PID is misleading.
+.engulfing_executor.lock
+paper_trades_engulfing.csv.orig
+
+# ── Account-specific state (see 69bff7c) ───────────────────────────────────
+data/universe/
+data/single_momentum_state.json
+.env.single
+.env.basket
+data/state/
